@@ -1,0 +1,40 @@
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+import 'contact.dart';
+
+/// Local-only storage (SQLite on the device). No network access.
+class ContactDb {
+  ContactDb._();
+  static final ContactDb instance = ContactDb._();
+  Database? _db;
+
+  Future<Database> get _database async {
+    if (_db != null) return _db!;
+    final path = p.join(await getDatabasesPath(), 'contacts.db');
+    _db = await openDatabase(path, version: 1, onCreate: (db, _) {
+      return db.execute('''CREATE TABLE contacts(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        photo_path TEXT,
+        favorite INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL)''');
+    });
+    return _db!;
+  }
+
+  Future<List<Contact>> all() async {
+    final db = await _database;
+    final rows = await db.query('contacts');
+    return rows.map(Contact.fromMap).toList();
+  }
+
+  Future<void> insert(Contact c) async =>
+      (await _database).insert('contacts', c.toMap());
+
+  Future<void> setFavorite(int id, bool fav) async => (await _database)
+      .update('contacts', {'favorite': fav ? 1 : 0}, where: 'id = ?', whereArgs: [id]);
+
+  Future<void> delete(int id) async =>
+      (await _database).delete('contacts', where: 'id = ?', whereArgs: [id]);
+}
