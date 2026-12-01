@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'dart:math' as math;
+
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -84,29 +87,33 @@ class _ContactFormState extends State<_ContactForm> {
     super.dispose();
   }
 
+  /// Opens the gallery directly (no camera choice, no crop screen), then
+  /// center-crops to a square and resizes to exactly 512x512 so every saved
+  /// avatar is a true square image.
   Future<void> _pickPhoto() async {
-    final src = await showDialog<ImageSource>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: const Color(0xFFEAF0FA),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
-        children: [
-          SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, ImageSource.gallery),
-              child: const Text('من المعرض', style: TextStyle(fontSize: 16, color: ink))),
-          SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, ImageSource.camera),
-              child: const Text('الكاميرا', style: TextStyle(fontSize: 16, color: ink))),
-        ],
-      ),
-    );
-    if (src == null) return;
     try {
-      final x = await ImagePicker().pickImage(source: src, maxWidth: 800, imageQuality: 85);
+      final x = await ImagePicker().pickImage(source: ImageSource.gallery);
       if (x == null) return;
+      final bytes = await File(x.path).readAsBytes();
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) return;
+      final upright = img.bakeOrientation(decoded);
+      final side = math.min(upright.width, upright.height);
+      final square = img.copyResize(
+        img.copyCrop(
+          upright,
+          x: (upright.width - side) ~/ 2,
+          y: (upright.height - side) ~/ 2,
+          width: side,
+          height: side,
+        ),
+        width: 512,
+        height: 512,
+      );
+      final jpg = img.encodeJpg(square, quality: 90);
       final dir = await getApplicationDocumentsDirectory();
       final dest = p.join(dir.path, 'photo_${DateTime.now().microsecondsSinceEpoch}.jpg');
-      await File(x.path).copy(dest);
+      await File(dest).writeAsBytes(jpg, flush: true);
       if (mounted) setState(() => _photo = dest);
     } catch (_) {}
   }
