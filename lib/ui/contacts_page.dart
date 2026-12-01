@@ -451,7 +451,7 @@ class _ContactsPageState extends State<ContactsPage> {
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
-                child: Text('جهات الاتصال',
+                child: Text('سجلني',
                     style: const TextStyle(
                         fontSize: 26, color: ink, height: 1.15)),
               ),

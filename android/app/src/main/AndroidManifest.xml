@@ -8,7 +8,7 @@
         <intent><action android:name="android.intent.action.DIAL"/><data android:scheme="tel"/></intent>
     </queries>
     <application
-        android:label="جهات الاتصال"
+        android:label="سجلني"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

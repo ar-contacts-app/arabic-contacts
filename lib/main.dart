@@ -18,7 +18,7 @@ class ContactsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'جهات الاتصال',
+        title: 'سجلني',
         debugShowCheckedModeBanner: false,
         locale: const Locale('ar', 'EG'),
         supportedLocales: const [Locale('ar', 'EG')],

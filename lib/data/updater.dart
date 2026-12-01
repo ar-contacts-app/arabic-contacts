@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// The app's own version. Keep in sync with pubspec.yaml.
-const appVersion = '1.0.4';
+const appVersion = '1.0.5';
 
 const releasesApi =
     'https://api.github.com/repos/ar-contacts-app/arabic-contacts/releases/latest';
