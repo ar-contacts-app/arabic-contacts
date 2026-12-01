@@ -29,8 +29,17 @@ class ContactDb {
     return rows.map(Contact.fromMap).toList();
   }
 
-  Future<void> insert(Contact c) async =>
+  /// Returns the new row id so the caller can add the contact to the list it
+  /// already has instead of reloading the whole table.
+  Future<int> insert(Contact c) async =>
       (await _database).insert('contacts', c.toMap());
+
+  Future<void> update(Contact c) async => (await _database).update(
+        'contacts',
+        c.toMap(),
+        where: 'id = ?',
+        whereArgs: [c.id],
+      );
 
   Future<void> setFavorite(int id, bool fav) async => (await _database)
       .update('contacts', {'favorite': fav ? 1 : 0}, where: 'id = ?', whereArgs: [id]);

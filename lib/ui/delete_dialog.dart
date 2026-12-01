@@ -33,6 +33,7 @@ class _DeleteCard extends StatelessWidget {
               child: Glass(
                 radius: 34,
                 opacity: .5,
+                frost: true,
                 blur: 24,
                 padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [

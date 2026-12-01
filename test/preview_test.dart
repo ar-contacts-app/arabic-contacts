@@ -43,13 +43,20 @@ void main() {
       ),
     ));
     await t.pumpAndSettle();
-    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v102_main.png'));
+    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v103_main.png'));
 
     // Sort menu expanded.
     await t.tap(find.byKey(const Key('sortButton')));
     await t.pumpAndSettle();
-    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v102_sort.png'));
+    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v103_sort.png'));
     await t.tap(find.byKey(const Key('sortButton')));
+    await t.pumpAndSettle();
+
+    // Edit sheet, opened by long-press.
+    await t.longPress(find.text('مها إبراهيم سيد'));
+    await t.pumpAndSettle();
+    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v103_edit.png'));
+    await t.tapAt(const Offset(20, 20));
     await t.pumpAndSettle();
 
     // Import picker with two contacts picked.
@@ -66,14 +73,14 @@ void main() {
     await t.tap(find.text('بسمة عادل فتحي'));
     await t.tap(find.text('خالد منصور علي'));
     await t.pumpAndSettle();
-    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v102_picker.png'));
+    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v103_picker.png'));
     await t.tap(find.text('استيراد 2 جهة'));
     await t.pumpAndSettle();
 
     // Delete confirmation.
     showDeleteDialog(ctx, 'مها إبراهيم سيد');
     await t.pumpAndSettle();
-    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v102_delete.png'));
+    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/v103_delete.png'));
     await t.tap(find.text('إلغاء'));
     await t.pumpAndSettle();
   });

@@ -1,12 +1,13 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_contacts/flutter_contacts.dart' as fc;
 import 'package:url_launcher/url_launcher.dart';
+
 import '../data/contact.dart';
 import '../data/contact_db.dart';
 import '../data/updater.dart';
-import 'add_contact_dialog.dart';
-import 'delete_dialog.dart';
+import 'contact_form_dialog.dart';
 import 'glass.dart';
 import 'icons.dart';
 import 'import_picker.dart';
@@ -19,6 +20,68 @@ const _sortLabels = {
   SortMode.oldest: 'الأقدم أولاً',
 };
 
+/// Compiled once. v1.0.2 built a RegExp per contact per keystroke.
+final _nonDigit = RegExp(r'[^\d+]');
+
+/// A contact plus everything the row needs, worked out once when the list is
+/// loaded instead of on every frame: the lower-cased name and digits for
+/// search, the avatar letter, and whether a photo file actually exists
+/// (v1.0.2 called File.existsSync() for every row on every build).
+class _Entry {
+  final Contact contact;
+  final String nameLower;
+  final String digits;
+  final String initial;
+  final bool hasPhoto;
+
+  _Entry(this.contact)
+      : nameLower = contact.name.toLowerCase(),
+        digits = contact.phone.replaceAll(_nonDigit, ''),
+        initial = contact.initial,
+        hasPhoto =
+            contact.photoPath != null && File(contact.photoPath!).existsSync();
+
+  /// Decoded at avatar size rather than at full camera resolution.
+  ImageProvider? get photo => hasPhoto
+      ? ResizeImage(FileImage(File(contact.photoPath!)),
+          width: 120, height: 120)
+      : null;
+}
+
+int _byName(_Entry a, _Entry b) => a.contact.name.compareTo(b.contact.name);
+int _byNewest(_Entry a, _Entry b) =>
+    b.contact.createdAt.compareTo(a.contact.createdAt);
+int _byOldest(_Entry a, _Entry b) =>
+    a.contact.createdAt.compareTo(b.contact.createdAt);
+
+/// One row of the flat list the page scrolls through.
+sealed class _Item {
+  const _Item();
+}
+
+class _HeaderItem extends _Item {
+  const _HeaderItem();
+}
+
+class _SearchItem extends _Item {
+  const _SearchItem();
+}
+
+class _LabelItem extends _Item {
+  final String text;
+  final double top;
+  const _LabelItem(this.text, {this.top = 10});
+}
+
+class _ContactItem extends _Item {
+  final _Entry entry;
+  const _ContactItem(this.entry);
+}
+
+class _EmptyItem extends _Item {
+  const _EmptyItem();
+}
+
 class ContactsPage extends StatefulWidget {
   /// Only for tests/screenshots: skips the database when set.
   final List<Contact>? seed;
@@ -29,7 +92,9 @@ class ContactsPage extends StatefulWidget {
 
 class _ContactsPageState extends State<ContactsPage> {
   final _db = ContactDb.instance;
-  List<Contact> _contacts = [];
+  final _searchCtrl = TextEditingController();
+  List<_Entry> _entries = [];
+  List<_Item> _items = const [_HeaderItem(), _SearchItem(), _EmptyItem()];
   String _query = '';
   SortMode _sort = SortMode.alpha;
   bool _menuOpen = false;
@@ -41,31 +106,70 @@ class _ContactsPageState extends State<ContactsPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     List<Contact> list = [];
     try {
       list = widget.seed ?? await _db.all();
     } catch (_) {}
-    if (mounted) setState(() => _contacts = list);
+    if (!mounted) return;
+    setState(() => _setData(list));
   }
 
-  List<Contact> get _visible {
+  /// Replaces the in-memory list and rebuilds the rows. Used after a load, an
+  /// import or an add, so a change never needs a second database query.
+  void _setData(List<Contact> list) {
+    _entries = [for (final c in list) _Entry(c)];
+    _refilter();
+  }
+
+  /// Filters and sorts in memory. Cheap: every search key is precomputed and
+  /// only the visible rows are ever built.
+  void _refilter() {
     final q = _query.trim().toLowerCase();
-    final digits = q.replaceAll(RegExp(r'\s'), '');
-    final list = _contacts.where((c) {
-      if (q.isEmpty) return true;
-      return c.name.toLowerCase().contains(q) ||
-          c.phone.replaceAll(RegExp(r'\s'), '').contains(digits);
-    }).toList();
-    switch (_sort) {
-      case SortMode.alpha:
-        list.sort((a, b) => a.name.compareTo(b.name));
-      case SortMode.newest:
-        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      case SortMode.oldest:
-        list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final digits = q.replaceAll(_nonDigit, '');
+    final favs = <_Entry>[];
+    final others = <_Entry>[];
+    for (final e in _entries) {
+      if (q.isNotEmpty &&
+          !e.nameLower.contains(q) &&
+          !(digits.isNotEmpty && e.digits.contains(digits))) {
+        continue;
+      }
+      if (e.contact.favorite) {
+        favs.add(e);
+      } else {
+        others.add(e);
+      }
     }
-    return list;
+    final cmp = switch (_sort) {
+      SortMode.alpha => _byName,
+      SortMode.newest => _byNewest,
+      SortMode.oldest => _byOldest,
+    };
+    favs.sort(cmp);
+    others.sort(cmp);
+
+    final items = <_Item>[const _HeaderItem(), const _SearchItem()];
+    if (favs.isNotEmpty) items.add(const _LabelItem('المفضلة'));
+    for (final e in favs) {
+      items.add(_ContactItem(e));
+    }
+    if (others.isNotEmpty) {
+      if (favs.isNotEmpty) {
+        items.add(const _LabelItem('كل جهات الاتصال', top: 14));
+      }
+      for (final e in others) {
+        items.add(_ContactItem(e));
+      }
+    }
+    if (favs.isEmpty && others.isEmpty) items.add(const _EmptyItem());
+    _items = items;
   }
 
   void _toast(String msg) {
@@ -80,10 +184,26 @@ class _ContactsPageState extends State<ContactsPage> {
     ));
   }
 
-  Future<void> _toggleFav(Contact c) async {
+  Future<void> _toggleFav(_Entry e) async {
     if (widget.seed != null) return;
-    await _db.setFavorite(c.id!, !c.favorite);
-    _load();
+    final i = _entries.indexOf(e);
+    if (i < 0 || e.contact.id == null) return;
+    final next = e.contact.copyWith(favorite: !e.contact.favorite);
+    // Update in place: v1.0.2 reloaded the whole table from SQLite and rebuilt
+    // every row just to flip one star.
+    setState(() {
+      _entries[i] = _Entry(next);
+      _refilter();
+    });
+    try {
+      await _db.setFavorite(e.contact.id!, next.favorite);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _entries[i] = e;
+        _refilter();
+      });
+    }
   }
 
   Future<void> _call(Contact c) async {
@@ -109,11 +229,25 @@ class _ContactsPageState extends State<ContactsPage> {
     } catch (_) {}
   }
 
-  Future<void> _confirmDelete(Contact c) async {
-    final ok = await showDeleteDialog(context, c.name);
-    if (ok == true && c.id != null) {
-      await _db.delete(c.id!);
-      _load();
+  /// Long-press opens the edit sheet; the sheet itself offers delete.
+  Future<void> _edit(_Entry e) async {
+    final res = await showEditContactDialog(context, e.contact);
+    if (res == null || !mounted) return;
+    final i = _entries.indexWhere((x) => x.contact.id == res.contact.id);
+    if (res.deleted) {
+      if (i >= 0) {
+        setState(() {
+          _entries.removeAt(i);
+          _refilter();
+        });
+      }
+      return;
+    }
+    if (i >= 0) {
+      setState(() {
+        _entries[i] = _Entry(res.contact);
+        _refilter();
+      });
     }
   }
 
@@ -147,19 +281,31 @@ class _ContactsPageState extends State<ContactsPage> {
       if (!mounted) return;
       final picked = await showImportPicker(context, all);
       if (picked == null || picked.isEmpty) return;
-      String norm(String x) => x.replaceAll(RegExp(r'[^\d+]'), '');
-      final have = _contacts.map((c) => norm(c.phone)).toSet();
-      var n = 0;
+      final have = _entries.map((e) => e.digits).toSet();
+      final added = <Contact>[];
       var t = DateTime.now().millisecondsSinceEpoch;
       for (final d in picked) {
-        final key = norm(d.phone);
+        final key = d.phone.replaceAll(_nonDigit, '');
         if (key.isEmpty || have.contains(key)) continue;
-        await _db.insert(Contact(name: d.name, phone: d.phone, createdAt: t++));
+        final c = Contact(name: d.name, phone: d.phone, createdAt: t++);
+        final id = await _db.insert(c);
+        added.add(Contact(
+          id: id,
+          name: c.name,
+          phone: c.phone,
+          createdAt: c.createdAt,
+        ));
         have.add(key);
-        n++;
       }
-      await _load();
-      _toast(n == 0 ? 'الجهات المختارة موجودة بالفعل' : 'تم استيراد $n جهة اتصال');
+      if (added.isNotEmpty && mounted) {
+        setState(() {
+          _entries = [..._entries, for (final c in added) _Entry(c)];
+          _refilter();
+        });
+      }
+      _toast(added.isEmpty
+          ? 'الجهات المختارة موجودة بالفعل'
+          : 'تم استيراد ${added.length} جهة اتصال');
     } catch (_) {
       _toast('تعذر استيراد جهات الاتصال');
     } finally {
@@ -208,40 +354,39 @@ class _ContactsPageState extends State<ContactsPage> {
 
   Future<void> _add() async {
     final added = await showAddContactDialog(context);
-    if (added == true) _load();
+    if (added == null || !mounted) return;
+    setState(() {
+      _entries.add(_Entry(added));
+      _refilter();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = _visible;
-    final favs = list.where((c) => c.favorite).toList();
-    final others = list.where((c) => !c.favorite).toList();
-    final top = MediaQuery.of(context).padding.top;
+    final top = MediaQuery.paddingOf(context).top;
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
       body: AppBackground(
         child: Stack(children: [
-          ListView(
+          // Lazy: only the rows on screen are built. v1.0.2 built the whole
+          // list on every setState, including one blurred card per contact.
+          ListView.builder(
             padding: EdgeInsets.only(top: top + 6, bottom: 110),
-            children: [
-              _header(),
-              _searchRow(),
-              if (favs.isNotEmpty) _label('المفضلة'),
-              for (final c in favs) _card(c),
-              if (others.isNotEmpty) ...[
-                if (favs.isNotEmpty) _label('كل جهات الاتصال', top: 14),
-                for (final c in others) _card(c),
-              ],
-              if (list.isEmpty)
-                const Padding(
+            itemCount: _items.length,
+            itemBuilder: (_, i) => switch (_items[i]) {
+              _HeaderItem() => _header(),
+              _SearchItem() => _searchRow(),
+              _LabelItem(:final text, :final top) => _label(text, top: top),
+              _ContactItem(:final entry) => _card(entry),
+              _EmptyItem() => const Padding(
                   padding: EdgeInsets.only(top: 80),
                   child: Center(
                     child: Text('لا توجد جهات اتصال',
                         style: TextStyle(color: muted, fontSize: 15)),
                   ),
                 ),
-            ],
+            },
           ),
           if (_menuOpen)
             Positioned.fill(
@@ -268,7 +413,7 @@ class _ContactsPageState extends State<ContactsPage> {
             ),
           Positioned(
             left: 16,
-            bottom: 24 + MediaQuery.of(context).padding.bottom,
+            bottom: 24 + MediaQuery.paddingOf(context).bottom,
             child: GestureDetector(
               onTap: _add,
               child: Container(
@@ -344,7 +489,11 @@ class _ContactsPageState extends State<ContactsPage> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
-                    onChanged: (v) => setState(() => _query = v),
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() {
+                      _query = v;
+                      _refilter();
+                    }),
                     style: const TextStyle(fontSize: 14, color: ink),
                     decoration: const InputDecoration(
                       hintText: 'ابحث بالاسم أو الرقم',
@@ -390,6 +539,7 @@ class _ContactsPageState extends State<ContactsPage> {
           child: Glass(
             radius: 26,
             opacity: .74,
+            frost: true,
             blur: 24,
             child: Column(children: [
               SizedBox(
@@ -411,6 +561,7 @@ class _ContactsPageState extends State<ContactsPage> {
                   onTap: () => setState(() {
                     _sort = m;
                     _menuOpen = false;
+                    _refilter();
                   }),
                   child: Container(
                     height: 42,
@@ -451,12 +602,13 @@ class _ContactsPageState extends State<ContactsPage> {
         ),
       );
 
-  Widget _card(Contact c) {
-    final hasPhoto = c.photoPath != null && File(c.photoPath!).existsSync();
+  Widget _card(_Entry e) {
+    final c = e.contact;
     return Padding(
+      key: ValueKey('row-${c.id ?? c.createdAt}'),
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: GestureDetector(
-        onLongPress: () => _confirmDelete(c),
+        onLongPress: () => _edit(e),
         child: Glass(
           height: 64,
           radius: 32,
@@ -469,14 +621,13 @@ class _ContactsPageState extends State<ContactsPage> {
               decoration: BoxDecoration(
                 color: const Color(0xFFFAFCFF),
                 shape: BoxShape.circle,
-                image: hasPhoto
-                    ? DecorationImage(
-                        image: FileImage(File(c.photoPath!)), fit: BoxFit.cover)
-                    : null,
+                image: e.photo == null
+                    ? null
+                    : DecorationImage(image: e.photo!, fit: BoxFit.cover),
               ),
-              child: hasPhoto
+              child: e.hasPhoto
                   ? null
-                  : Text(c.initial, style: const TextStyle(fontSize: 16, color: ink)),
+                  : Text(e.initial, style: const TextStyle(fontSize: 16, color: ink)),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -510,7 +661,7 @@ class _ContactsPageState extends State<ContactsPage> {
             _circle(
               c.favorite ? const Color(0xFFF5DE9C) : const Color(0xFFF4EFDD),
               svg(c.favorite ? starOnSvg : starOffSvg, 17),
-              () => _toggleFav(c),
+              () => _toggleFav(e),
               34,
             ),
           ]),

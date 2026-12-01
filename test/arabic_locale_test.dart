@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arabic_contacts/main.dart';
-import 'package:arabic_contacts/ui/add_contact_dialog.dart';
+import 'package:arabic_contacts/ui/contact_form_dialog.dart';
 
 void main() {
   testWidgets('app renders and add dialog types text under ar-EG', (t) async {

@@ -15,11 +15,18 @@ class Contact {
     required this.createdAt,
   });
 
-  Contact copyWith({bool? favorite}) => Contact(
+  Contact copyWith({
+    String? name,
+    String? phone,
+    String? photoPath,
+    bool? favorite,
+    bool clearPhoto = false,
+  }) =>
+      Contact(
         id: id,
-        name: name,
-        phone: phone,
-        photoPath: photoPath,
+        name: name ?? this.name,
+        phone: phone ?? this.phone,
+        photoPath: clearPhoto ? null : (photoPath ?? this.photoPath),
         favorite: favorite ?? this.favorite,
         createdAt: createdAt,
       );

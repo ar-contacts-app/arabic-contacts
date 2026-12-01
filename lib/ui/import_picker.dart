@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'glass.dart';
 import 'icons.dart';
 
@@ -18,7 +19,7 @@ Future<List<DeviceContact>?> showImportPicker(
       barrierDismissible: true,
       barrierLabel: 'إغلاق',
       barrierColor: const Color(0x47283C5A),
-      transitionDuration: const Duration(milliseconds: 200),
+      transitionDuration: const Duration(milliseconds: 180),
       transitionBuilder: (_, a, __, child) => FadeTransition(
         opacity: a,
         child: ScaleTransition(
@@ -26,6 +27,8 @@ Future<List<DeviceContact>?> showImportPicker(
       ),
       pageBuilder: (_, __, ___) => _PickerCard(all: all),
     );
+
+final _nonDigit = RegExp(r'[^\d+]');
 
 class _PickerCard extends StatefulWidget {
   final List<DeviceContact> all;
@@ -39,6 +42,24 @@ class _PickerCardState extends State<_PickerCard> {
   final Set<int> _picked = {};
   String _query = '';
 
+  /// Search keys worked out once for the whole phone book, not per keystroke.
+  late final List<String> _names;
+  late final List<String> _digits;
+  late final List<String> _initials;
+
+  @override
+  void initState() {
+    super.initState();
+    _names = [for (final c in widget.all) c.name.toLowerCase()];
+    _digits = [for (final c in widget.all) c.phone.replaceAll(_nonDigit, '')];
+    _initials = [
+      for (final c in widget.all)
+        c.name.trim().isEmpty
+            ? '؟'
+            : String.fromCharCode(c.name.trim().runes.first)
+    ];
+  }
+
   @override
   void dispose() {
     _search.dispose();
@@ -47,13 +68,12 @@ class _PickerCardState extends State<_PickerCard> {
 
   List<int> get _visible {
     final q = _query.trim().toLowerCase();
-    final digits = q.replaceAll(RegExp(r'\s'), '');
+    final digits = q.replaceAll(_nonDigit, '');
     final out = <int>[];
     for (var i = 0; i < widget.all.length; i++) {
-      final c = widget.all[i];
       if (q.isEmpty ||
-          c.name.toLowerCase().contains(q) ||
-          c.phone.replaceAll(RegExp(r'\s'), '').contains(digits)) {
+          _names[i].contains(q) ||
+          (digits.isNotEmpty && _digits[i].contains(digits))) {
         out.add(i);
       }
     }
@@ -63,7 +83,7 @@ class _PickerCardState extends State<_PickerCard> {
   @override
   Widget build(BuildContext context) {
     final rows = _visible;
-    final maxH = MediaQuery.of(context).size.height * .74;
+    final maxH = MediaQuery.sizeOf(context).height * .74;
     return Material(
       type: MaterialType.transparency,
       child: Directionality(
@@ -76,6 +96,7 @@ class _PickerCardState extends State<_PickerCard> {
               child: Glass(
                 radius: 36,
                 opacity: .56,
+                frost: true,
                 blur: 24,
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -131,9 +152,11 @@ class _PickerCardState extends State<_PickerCard> {
                                   style: TextStyle(fontSize: 14, color: muted)),
                             ),
                           )
+                        // shrinkWrap builds every row, so only use it for short
+                        // lists; a full phone book stays lazy.
                         : ListView.builder(
                             padding: EdgeInsets.zero,
-                            shrinkWrap: true,
+                            shrinkWrap: rows.length <= 12,
                             itemCount: rows.length,
                             itemBuilder: (_, k) => _row(rows[k]),
                           ),
@@ -182,9 +205,6 @@ class _PickerCardState extends State<_PickerCard> {
   Widget _row(int i) {
     final c = widget.all[i];
     final on = _picked.contains(i);
-    final initial = c.name.trim().isEmpty
-        ? '؟'
-        : String.fromCharCode(c.name.trim().runes.first);
     return GestureDetector(
       onTap: () => setState(() => on ? _picked.remove(i) : _picked.add(i)),
       child: Container(
@@ -202,7 +222,8 @@ class _PickerCardState extends State<_PickerCard> {
             alignment: Alignment.center,
             decoration: const BoxDecoration(
                 color: Color(0xFFFAFCFF), shape: BoxShape.circle),
-            child: Text(initial, style: const TextStyle(fontSize: 14, color: ink)),
+            child: Text(_initials[i],
+                style: const TextStyle(fontSize: 14, color: ink)),
           ),
           const SizedBox(width: 9),
           Expanded(
