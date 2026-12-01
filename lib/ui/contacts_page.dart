@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_contacts/flutter_contacts.dart' as fc;
 import 'package:url_launcher/url_launcher.dart';
 import '../data/contact.dart';
 import '../data/contact_db.dart';
@@ -38,7 +39,10 @@ class _ContactsPageState extends State<ContactsPage> {
   }
 
   Future<void> _load() async {
-    final list = widget.seed ?? await _db.all();
+    List<Contact> list = [];
+    try {
+      list = widget.seed ?? await _db.all();
+    } catch (_) {}
     if (mounted) setState(() => _contacts = list);
   }
 
@@ -69,7 +73,9 @@ class _ContactsPageState extends State<ContactsPage> {
 
   Future<void> _call(Contact c) async {
     final num = c.phone.replaceAll(RegExp(r'[^\d+]'), '');
-    await launchUrl(Uri(scheme: 'tel', path: num));
+    try {
+      await launchUrl(Uri(scheme: 'tel', path: num));
+    } catch (_) {}
   }
 
   /// Egyptian local numbers (01x...) become 20 1x... for wa.me.
@@ -82,8 +88,10 @@ class _ContactsPageState extends State<ContactsPage> {
   }
 
   Future<void> _whatsapp(Contact c) async {
-    await launchUrl(Uri.parse('https://wa.me/${waNumber(c.phone)}'),
-        mode: LaunchMode.externalApplication);
+    try {
+      await launchUrl(Uri.parse('https://wa.me/${waNumber(c.phone)}'),
+          mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
   Future<void> _confirmDelete(Contact c) async {
@@ -102,6 +110,49 @@ class _ContactsPageState extends State<ContactsPage> {
     if (ok == true) {
       await _db.delete(c.id!);
       _load();
+    }
+  }
+
+  bool _importing = false;
+
+  Future<void> _import() async {
+    if (_importing) return;
+    _importing = true;
+    String msg;
+    try {
+      final st = await fc.FlutterContacts.permissions.request(fc.PermissionType.read);
+      final ok = st == fc.PermissionStatus.granted || st == fc.PermissionStatus.limited;
+      if (!ok) {
+        msg = 'لم يتم السماح بالوصول إلى جهات الاتصال';
+      } else {
+        final dev = await fc.FlutterContacts.getAll(properties: {fc.ContactProperty.phone});
+        String norm(String x) => x.replaceAll(RegExp(r'[^\d+]'), '');
+        final have = _contacts.map((c) => norm(c.phone)).toSet();
+        var n = 0;
+        var t = DateTime.now().millisecondsSinceEpoch;
+        for (final d in dev) {
+          if (d.phones.isEmpty) continue;
+          final phone = d.phones.first.number.trim();
+          final key = norm(phone);
+          if (key.isEmpty || have.contains(key)) continue;
+          final name = (d.displayName ?? '').trim().isEmpty ? phone : d.displayName!.trim();
+          await _db.insert(Contact(name: name, phone: phone, createdAt: t++));
+          have.add(key);
+          n++;
+        }
+        msg = n == 0 ? 'لا توجد جهات جديدة للاستيراد' : 'تم استيراد $n جهة اتصال';
+      }
+    } catch (_) {
+      msg = 'تعذر استيراد جهات الاتصال';
+    }
+    _importing = false;
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg, textAlign: TextAlign.center),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      ));
     }
   }
 
@@ -194,6 +245,23 @@ class _ContactsPageState extends State<ContactsPage> {
               targetAnchor: Alignment.topLeft,
               followerAnchor: Alignment.topLeft,
               child: _sortMenu(),
+            ),
+          ),
+          Positioned(
+            right: 16,
+            bottom: 30 + MediaQuery.of(context).padding.bottom,
+            child: GestureDetector(
+              onTap: _import,
+              child: Glass(
+                height: 50,
+                radius: 25,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.download_rounded, size: 20, color: ink),
+                  SizedBox(width: 8),
+                  Text('استيراد من الهاتف', style: TextStyle(fontSize: 15, color: ink)),
+                ]),
+              ),
             ),
           ),
           Positioned(

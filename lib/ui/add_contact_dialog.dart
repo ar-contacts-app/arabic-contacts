@@ -67,12 +67,17 @@ class _AddCardState extends State<_AddCard> {
     final phone = _phone.text.trim();
     if (name.isEmpty || phone.isEmpty || _saving) return;
     _saving = true;
-    await ContactDb.instance.insert(Contact(
-      name: name,
-      phone: phone,
-      photoPath: _photo,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
-    ));
+    try {
+      await ContactDb.instance.insert(Contact(
+        name: name,
+        phone: phone,
+        photoPath: _photo,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+      ));
+    } catch (_) {
+      _saving = false;
+      return;
+    }
     if (mounted) Navigator.pop(context, true);
   }
 
