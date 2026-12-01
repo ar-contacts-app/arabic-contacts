@@ -441,9 +441,9 @@ class _ContactsPageState extends State<ContactsPage> {
 
   /// Title (tap to check for updates) with the import pill beside it.
   Widget _header() => Padding(
-        padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+        padding: const EdgeInsets.fromLTRB(16, 4, 18, 12),
         child: Row(children: [
-          Flexible(
+          Expanded(
             child: GestureDetector(
               key: const Key('titleUpdate'),
               onTap: _checkUpdate,
