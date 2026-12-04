@@ -11,11 +11,22 @@ class ContactDb {
   Future<Database> get _database async {
     if (_db != null) return _db!;
     final path = p.join(await getDatabasesPath(), 'contacts.db');
-    _db = await openDatabase(path, version: 1, onCreate: (db, _) {
+    _db = await openDatabase(path, version: 2, onUpgrade: (db, o, n) async {
+      // v1 -> v2: the old single number stays in `phone`; the new columns
+      // start empty, so nothing existing changes.
+      if (o < 2) {
+        await db.execute(
+            "ALTER TABLE contacts ADD COLUMN extra_phones TEXT NOT NULL DEFAULT ''");
+        await db.execute(
+            "ALTER TABLE contacts ADD COLUMN national_id TEXT NOT NULL DEFAULT ''");
+      }
+    }, onCreate: (db, _) {
       return db.execute('''CREATE TABLE contacts(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         phone TEXT NOT NULL,
+        extra_phones TEXT NOT NULL DEFAULT '',
+        national_id TEXT NOT NULL DEFAULT '',
         photo_path TEXT,
         favorite INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL)''');

@@ -31,20 +31,30 @@ class _Entry {
   final Contact contact;
   final String nameLower;
   final String digits;
+
+  /// Digits of every number and the national ID, for search only.
+  final String searchDigits;
   final String initial;
   final bool hasPhoto;
 
   _Entry(this.contact)
-      : nameLower = contact.name.toLowerCase(),
-        digits = contact.phone.replaceAll(_nonDigit, ''),
-        initial = contact.initial,
-        hasPhoto =
-            contact.photoPath != null && File(contact.photoPath!).existsSync();
+    : nameLower = contact.name.toLowerCase(),
+      digits = contact.phone.replaceAll(_nonDigit, ''),
+      searchDigits = [
+        for (final p in contact.phones) p.replaceAll(_nonDigit, ''),
+        contact.nationalId,
+      ].join(' '),
+      initial = contact.initial,
+      hasPhoto =
+          contact.photoPath != null && File(contact.photoPath!).existsSync();
 
   /// Decoded at avatar size rather than at full camera resolution.
   ImageProvider? get photo => hasPhoto
-      ? ResizeImage(FileImage(File(contact.photoPath!)),
-          width: 120, height: 120)
+      ? ResizeImage(
+          FileImage(File(contact.photoPath!)),
+          width: 120,
+          height: 120,
+        )
       : null;
 }
 
@@ -138,7 +148,7 @@ class _ContactsPageState extends State<ContactsPage> {
     for (final e in _entries) {
       if (q.isNotEmpty &&
           !e.nameLower.contains(q) &&
-          !(digits.isNotEmpty && e.digits.contains(digits))) {
+          !(digits.isNotEmpty && e.searchDigits.contains(digits))) {
         continue;
       }
       if (e.contact.favorite) {
@@ -174,14 +184,19 @@ class _ContactsPageState extends State<ContactsPage> {
 
   void _toast(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg,
-          textAlign: TextAlign.center, style: const TextStyle(fontSize: 14)),
-      backgroundColor: ink,
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      duration: const Duration(seconds: 4),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          msg,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 14),
+        ),
+        backgroundColor: ink,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   Future<void> _toggleFav(_Entry e) async {
@@ -206,8 +221,64 @@ class _ContactsPageState extends State<ContactsPage> {
     }
   }
 
+  /// One number: use it. Several: let the user pick which one.
+  Future<String?> _pickNumber(Contact c) async {
+    if (c.phones.length == 1) return c.phone;
+    return showDialog<String>(
+      context: context,
+      barrierColor: const Color(0x47283C5A),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 40),
+          child: Glass(
+            radius: 32,
+            opacity: .55,
+            padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  c.name,
+                  style: const TextStyle(fontSize: 17, color: ink),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 12),
+                for (final n in c.phones)
+                  GestureDetector(
+                    onTap: () => Navigator.pop(ctx, n),
+                    child: Container(
+                      height: 48,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(.65),
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Text(
+                          n,
+                          style: const TextStyle(fontSize: 16, color: ink),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _call(Contact c) async {
-    final num = c.phone.replaceAll(RegExp(r'[^\d+]'), '');
+    final chosen = await _pickNumber(c);
+    if (chosen == null) return;
+    final num = chosen.replaceAll(RegExp(r'[^\d+]'), '');
     try {
       await launchUrl(Uri(scheme: 'tel', path: num));
     } catch (_) {}
@@ -223,9 +294,13 @@ class _ContactsPageState extends State<ContactsPage> {
   }
 
   Future<void> _whatsapp(Contact c) async {
+    final chosen = await _pickNumber(c);
+    if (chosen == null) return;
     try {
-      await launchUrl(Uri.parse('https://wa.me/${waNumber(c.phone)}'),
-          mode: LaunchMode.externalApplication);
+      await launchUrl(
+        Uri.parse('https://wa.me/${waNumber(chosen)}'),
+        mode: LaunchMode.externalApplication,
+      );
     } catch (_) {}
   }
 
@@ -257,15 +332,19 @@ class _ContactsPageState extends State<ContactsPage> {
     if (_importing) return;
     _importing = true;
     try {
-      final st = await fc.FlutterContacts.permissions.request(fc.PermissionType.read);
-      final ok = st == fc.PermissionStatus.granted || st == fc.PermissionStatus.limited;
+      final st = await fc.FlutterContacts.permissions.request(
+        fc.PermissionType.read,
+      );
+      final ok =
+          st == fc.PermissionStatus.granted ||
+          st == fc.PermissionStatus.limited;
       if (!ok) {
         _toast('لم يتم السماح بالوصول إلى جهات الاتصال');
         return;
       }
-      final dev = await fc.FlutterContacts.getAll(properties: {
-        fc.ContactProperty.phone,
-      });
+      final dev = await fc.FlutterContacts.getAll(
+        properties: {fc.ContactProperty.phone},
+      );
       final all = <DeviceContact>[];
       for (final d in dev) {
         if (d.phones.isEmpty) continue;
@@ -289,12 +368,9 @@ class _ContactsPageState extends State<ContactsPage> {
         if (key.isEmpty || have.contains(key)) continue;
         final c = Contact(name: d.name, phone: d.phone, createdAt: t++);
         final id = await _db.insert(c);
-        added.add(Contact(
-          id: id,
-          name: c.name,
-          phone: c.phone,
-          createdAt: c.createdAt,
-        ));
+        added.add(
+          Contact(id: id, name: c.name, phone: c.phone, createdAt: c.createdAt),
+        );
         have.add(key);
       }
       if (added.isNotEmpty && mounted) {
@@ -303,9 +379,11 @@ class _ContactsPageState extends State<ContactsPage> {
           _refilter();
         });
       }
-      _toast(added.isEmpty
-          ? 'الجهات المختارة موجودة بالفعل'
-          : 'تم استيراد ${added.length} جهة اتصال');
+      _toast(
+        added.isEmpty
+            ? 'الجهات المختارة موجودة بالفعل'
+            : 'تم استيراد ${added.length} جهة اتصال',
+      );
     } catch (_) {
       _toast('تعذر استيراد جهات الاتصال');
     } finally {
@@ -339,7 +417,9 @@ class _ContactsPageState extends State<ContactsPage> {
       final file = await downloadApk(url);
       final status = await installApk(file.path);
       if (status == 'needPermission') {
-        _toast('فعّل «تثبيت تطبيقات غير معروفة» لهذا التطبيق ثم اضغط العنوان مرة أخرى');
+        _toast(
+          'فعّل «تثبيت تطبيقات غير معروفة» لهذا التطبيق ثم اضغط العنوان مرة أخرى',
+        );
       } else if (status == 'installed') {
         _toast('تم تنزيل التحديث، أكمل التثبيت من النافذة');
       } else {
@@ -368,123 +448,138 @@ class _ContactsPageState extends State<ContactsPage> {
     return Scaffold(
       resizeToAvoidBottomInset: false,
       body: AppBackground(
-        child: Stack(children: [
-          // Lazy: only the rows on screen are built. v1.0.2 built the whole
-          // list on every setState, including one blurred card per contact.
-          ListView.builder(
-            padding: EdgeInsets.only(top: top + 6, bottom: 110),
-            itemCount: _items.length,
-            itemBuilder: (_, i) => switch (_items[i]) {
-              _HeaderItem() => _header(),
-              _SearchItem() => _searchRow(),
-              _LabelItem(:final text, :final top) => _label(text, top: top),
-              _ContactItem(:final entry) => _card(entry),
-              _EmptyItem() => const Padding(
+        child: Stack(
+          children: [
+            // Lazy: only the rows on screen are built. v1.0.2 built the whole
+            // list on every setState, including one blurred card per contact.
+            ListView.builder(
+              padding: EdgeInsets.only(top: top + 6, bottom: 110),
+              itemCount: _items.length,
+              itemBuilder: (_, i) => switch (_items[i]) {
+                _HeaderItem() => _header(),
+                _SearchItem() => _searchRow(),
+                _LabelItem(:final text, :final top) => _label(text, top: top),
+                _ContactItem(:final entry) => _card(entry),
+                _EmptyItem() => const Padding(
                   padding: EdgeInsets.only(top: 80),
                   child: Center(
-                    child: Text('لا توجد جهات اتصال',
-                        style: TextStyle(color: muted, fontSize: 15)),
+                    child: Text(
+                      'لا توجد جهات اتصال',
+                      style: TextStyle(color: muted, fontSize: 15),
+                    ),
                   ),
                 ),
-            },
-          ),
-          if (_menuOpen)
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _menuOpen = false),
-              ),
+              },
             ),
-          // Expanded sort menu, anchored on the sort button.
-          if (_menuOpen)
-            Positioned(
-              left: 0,
-              top: 0,
-              child: CompositedTransformFollower(
-                link: _sortLink,
-                showWhenUnlinked: false,
-                targetAnchor: Alignment.bottomLeft,
-                followerAnchor: Alignment.topLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: _sortMenu(),
+            if (_menuOpen)
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _menuOpen = false),
                 ),
               ),
-            ),
-          Positioned(
-            left: 16,
-            bottom: 24 + MediaQuery.paddingOf(context).bottom,
-            child: GestureDetector(
-              onTap: _add,
-              child: Container(
-                width: 56,
-                height: 56,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  color: blue,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
+            // Expanded sort menu, anchored on the sort button.
+            if (_menuOpen)
+              Positioned(
+                left: 0,
+                top: 0,
+                child: CompositedTransformFollower(
+                  link: _sortLink,
+                  showWhenUnlinked: false,
+                  targetAnchor: Alignment.bottomLeft,
+                  followerAnchor: Alignment.topLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: _sortMenu(),
+                  ),
+                ),
+              ),
+            Positioned(
+              left: 16,
+              bottom: 24 + MediaQuery.paddingOf(context).bottom,
+              child: GestureDetector(
+                onTap: _add,
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: blue,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
                         color: Color(0x263A70E8),
                         blurRadius: 3,
-                        offset: Offset(0, 1)),
-                  ],
+                        offset: Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                  child: svg(plusSvg, 26),
                 ),
-                child: svg(plusSvg, 26),
               ),
             ),
-          ),
-        ]),
+          ],
+        ),
       ),
     );
   }
 
   /// Title (tap to check for updates) with the import pill beside it.
   Widget _header() => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 18, 12),
-        child: Row(children: [
-          Expanded(
-            child: GestureDetector(
-              key: const Key('titleUpdate'),
-              onTap: _checkUpdate,
-              behavior: HitTestBehavior.opaque,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text('سجلني',
-                    style: const TextStyle(
-                        fontSize: 26, color: ink, height: 1.15)),
+    padding: const EdgeInsets.fromLTRB(16, 4, 18, 12),
+    child: Row(
+      children: [
+        Expanded(
+          child: GestureDetector(
+            key: const Key('titleUpdate'),
+            onTap: _checkUpdate,
+            behavior: HitTestBehavior.opaque,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                'سجلني',
+                style: const TextStyle(fontSize: 26, color: ink, height: 1.15),
               ),
             ),
           ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            key: const Key('importPill'),
-            onTap: _import,
-            child: Glass(
-              height: 36,
-              radius: 18,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
+        ),
+        const SizedBox(width: 10),
+        GestureDetector(
+          key: const Key('importPill'),
+          onTap: _import,
+          child: Glass(
+            height: 36,
+            radius: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 svg(importSvg, 16),
                 const SizedBox(width: 6),
-                const Text('استيراد من الهاتف',
-                    style: TextStyle(fontSize: 12.5, color: ink)),
-              ]),
+                const Text(
+                  'استيراد من الهاتف',
+                  style: TextStyle(fontSize: 12.5, color: ink),
+                ),
+              ],
             ),
           ),
-        ]),
-      );
+        ),
+      ],
+    ),
+  );
 
   Widget _searchRow() => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Row(children: [
-          Expanded(
-            child: Glass(
-              height: 46,
-              radius: 23,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(children: [
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+    child: Row(
+      children: [
+        Expanded(
+          child: Glass(
+            height: 46,
+            radius: 23,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
                 svg(searchSvg, 18),
                 const SizedBox(width: 8),
                 Expanded(
@@ -497,98 +592,107 @@ class _ContactsPageState extends State<ContactsPage> {
                     style: const TextStyle(fontSize: 14, color: ink),
                     decoration: const InputDecoration(
                       hintText: 'ابحث بالاسم أو الرقم',
-                      hintStyle:
-                          TextStyle(fontSize: 14, color: Color(0xFF5B6B86)),
+                      hintStyle: TextStyle(
+                        fontSize: 14,
+                        color: Color(0xFF5B6B86),
+                      ),
                       border: InputBorder.none,
                       isCollapsed: true,
                     ),
                   ),
                 ),
-              ]),
+              ],
             ),
           ),
-          const SizedBox(width: 8),
-          CompositedTransformTarget(
-            link: _sortLink,
-            child: GestureDetector(
-              key: const Key('sortButton'),
-              onTap: () => setState(() => _menuOpen = !_menuOpen),
-              child: Glass(
-                height: 46,
-                width: 46,
-                radius: 23,
-                child: Center(child: svg(sortSvg, 19)),
-              ),
+        ),
+        const SizedBox(width: 8),
+        CompositedTransformTarget(
+          link: _sortLink,
+          child: GestureDetector(
+            key: const Key('sortButton'),
+            onTap: () => setState(() => _menuOpen = !_menuOpen),
+            child: Glass(
+              height: 46,
+              width: 46,
+              radius: 23,
+              child: Center(child: svg(sortSvg, 19)),
             ),
           ),
-        ]),
-      );
+        ),
+      ],
+    ),
+  );
 
   Widget _label(String t, {double top = 10}) => Padding(
-        padding: EdgeInsets.fromLTRB(22, top, 22, 8),
-        child: Text(t, style: const TextStyle(color: muted, fontSize: 13)),
-      );
+    padding: EdgeInsets.fromLTRB(22, top, 22, 8),
+    child: Text(t, style: const TextStyle(color: muted, fontSize: 13)),
+  );
 
   Widget _sortMenu() => GestureDetector(
-        onTap: () => setState(() => _menuOpen = false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          width: 196,
-          height: 46 + 42 * 3 + 8.0,
-          child: Glass(
-            radius: 26,
-            opacity: .74,
-            frost: true,
-            blur: 24,
-            child: Column(children: [
-              SizedBox(
-                height: 46,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 14, 0),
+    onTap: () => setState(() => _menuOpen = false),
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      width: 196,
+      height: 46 + 42 * 3 + 8.0,
+      child: Glass(
+        radius: 26,
+        opacity: .74,
+        frost: true,
+        blur: 24,
+        child: Column(
+          children: [
+            SizedBox(
+              height: 46,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 14, 0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'الترتيب حسب',
+                      style: TextStyle(fontSize: 14, color: muted),
+                    ),
+                    svg(sortSvg, 18),
+                  ],
+                ),
+              ),
+            ),
+            for (final m in SortMode.values)
+              GestureDetector(
+                onTap: () => setState(() {
+                  _sort = m;
+                  _menuOpen = false;
+                  _refilter();
+                }),
+                child: Container(
+                  height: 42,
+                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: m == _sort ? const Color(0xD9D6E2FB) : null,
+                    borderRadius: BorderRadius.circular(21),
+                  ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('الترتيب حسب',
-                          style: TextStyle(fontSize: 14, color: muted)),
-                      svg(sortSvg, 18),
+                      Text(
+                        _sortLabels[m]!,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: m == _sort ? const Color(0xFF1F4FC4) : ink,
+                        ),
+                      ),
+                      if (m == _sort) svg(checkSvg, 16),
                     ],
                   ),
                 ),
               ),
-              for (final m in SortMode.values)
-                GestureDetector(
-                  onTap: () => setState(() {
-                    _sort = m;
-                    _menuOpen = false;
-                    _refilter();
-                  }),
-                  child: Container(
-                    height: 42,
-                    margin: const EdgeInsets.symmetric(horizontal: 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: m == _sort ? const Color(0xD9D6E2FB) : null,
-                      borderRadius: BorderRadius.circular(21),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(_sortLabels[m]!,
-                            style: TextStyle(
-                                fontSize: 14,
-                                color: m == _sort
-                                    ? const Color(0xFF1F4FC4)
-                                    : ink)),
-                        if (m == _sort) svg(checkSvg, 16),
-                      ],
-                    ),
-                  ),
-                ),
-            ]),
-          ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 
   Widget _circle(Color bg, Widget icon, VoidCallback onTap, double size) =>
       GestureDetector(
@@ -613,58 +717,87 @@ class _ContactsPageState extends State<ContactsPage> {
           height: 64,
           radius: 32,
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(children: [
-            Container(
-              width: 40,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: const Color(0xFFFAFCFF),
-                shape: BoxShape.circle,
-                image: e.photo == null
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAFCFF),
+                  shape: BoxShape.circle,
+                  image: e.photo == null
+                      ? null
+                      : DecorationImage(image: e.photo!, fit: BoxFit.cover),
+                ),
+                child: e.hasPhoto
                     ? null
-                    : DecorationImage(image: e.photo!, fit: BoxFit.cover),
+                    : Text(
+                        e.initial,
+                        style: const TextStyle(fontSize: 16, color: ink),
+                      ),
               ),
-              child: e.hasPhoto
-                  ? null
-                  : Text(e.initial, style: const TextStyle(fontSize: 16, color: ink)),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(c.name,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      c.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 15.5, color: ink, height: 1.2)),
-                  const SizedBox(height: 3),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Text(c.phone,
-                          style: const TextStyle(
-                              fontSize: 12.5, color: muted, height: 1.2)),
+                        fontSize: 15.5,
+                        color: ink,
+                        height: 1.2,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 3),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          c.extraPhones.isEmpty
+                              ? c.phone
+                              : '${c.phone}   +${c.extraPhones.length}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: muted,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            _circle(const Color(0xFFCBD9F7), svg(phoneSvg, 16), () => _call(c), 34),
-            const SizedBox(width: 7),
-            _circle(const Color(0xFFC5E5D3), svg(whatsappSvg, 17), () => _whatsapp(c), 34),
-            const SizedBox(width: 7),
-            _circle(
-              c.favorite ? const Color(0xFFF5DE9C) : const Color(0xFFF4EFDD),
-              svg(c.favorite ? starOnSvg : starOffSvg, 17),
-              () => _toggleFav(e),
-              34,
-            ),
-          ]),
+              const SizedBox(width: 6),
+              _circle(
+                const Color(0xFFCBD9F7),
+                svg(phoneSvg, 16),
+                () => _call(c),
+                34,
+              ),
+              const SizedBox(width: 7),
+              _circle(
+                const Color(0xFFC5E5D3),
+                svg(whatsappSvg, 17),
+                () => _whatsapp(c),
+                34,
+              ),
+              const SizedBox(width: 7),
+              _circle(
+                c.favorite ? const Color(0xFFF5DE9C) : const Color(0xFFF4EFDD),
+                svg(c.favorite ? starOnSvg : starOffSvg, 17),
+                () => _toggleFav(e),
+                34,
+              ),
+            ],
+          ),
         ),
       ),
     );

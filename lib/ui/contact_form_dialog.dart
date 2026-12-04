@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import 'dart:math' as math;
 
 import 'package:image/image.dart' as img;
@@ -34,27 +36,47 @@ Future<Contact?> showAddContactDialog(BuildContext context) =>
       transitionBuilder: (_, a, __, child) => FadeTransition(
         opacity: a,
         child: ScaleTransition(
-            scale: Tween(begin: .96, end: 1.0).animate(a), child: child),
+          scale: Tween(begin: .96, end: 1.0).animate(a),
+          child: child,
+        ),
       ),
       pageBuilder: (_, __, ___) => const _ContactForm(),
     );
 
 /// Same card, prefilled, with a delete button. Long-press opens this.
 Future<EditOutcome?> showEditContactDialog(
-        BuildContext context, Contact contact) =>
-    showGeneralDialog<EditOutcome>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'إغلاق',
-      barrierColor: const Color(0x47283C5A),
-      transitionDuration: const Duration(milliseconds: 180),
-      transitionBuilder: (_, a, __, child) => FadeTransition(
-        opacity: a,
-        child: ScaleTransition(
-            scale: Tween(begin: .96, end: 1.0).animate(a), child: child),
-      ),
-      pageBuilder: (_, __, ___) => _ContactForm(existing: contact),
+  BuildContext context,
+  Contact contact,
+) => showGeneralDialog<EditOutcome>(
+  context: context,
+  barrierDismissible: true,
+  barrierLabel: 'إغلاق',
+  barrierColor: const Color(0x47283C5A),
+  transitionDuration: const Duration(milliseconds: 180),
+  transitionBuilder: (_, a, __, child) => FadeTransition(
+    opacity: a,
+    child: ScaleTransition(
+      scale: Tween(begin: .96, end: 1.0).animate(a),
+      child: child,
+    ),
+  ),
+  pageBuilder: (_, __, ___) => _ContactForm(existing: contact),
+);
+
+/// Arabic-Indic digits typed on an Arabic keyboard become 0-9.
+class _AsciiDigits extends TextInputFormatter {
+  const _AsciiDigits();
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue o, TextEditingValue n) {
+    final t = n.text.replaceAllMapped(
+      RegExp('[\u0660-\u0669]'),
+      (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0x0660 + 48),
     );
+    return t == n.text ? n : n.copyWith(text: t);
+  }
+}
+
+const _maxExtra = 4;
 
 class _ContactForm extends StatefulWidget {
   final Contact? existing;
@@ -67,6 +89,9 @@ class _ContactForm extends StatefulWidget {
 class _ContactFormState extends State<_ContactForm> {
   late final TextEditingController _name;
   late final TextEditingController _phone;
+  late final TextEditingController _nid;
+  final List<TextEditingController> _extra = [];
+  bool _triedSave = false;
   String? _photo;
   bool _busy = false;
 
@@ -77,6 +102,10 @@ class _ContactFormState extends State<_ContactForm> {
     super.initState();
     _name = TextEditingController(text: widget.existing?.name ?? '');
     _phone = TextEditingController(text: widget.existing?.phone ?? '');
+    _nid = TextEditingController(text: widget.existing?.nationalId ?? '');
+    for (final s in widget.existing?.extraPhones ?? const <String>[]) {
+      _extra.add(TextEditingController(text: s));
+    }
     _photo = widget.existing?.photoPath;
   }
 
@@ -84,6 +113,10 @@ class _ContactFormState extends State<_ContactForm> {
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _nid.dispose();
+    for (final c in _extra) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -112,7 +145,10 @@ class _ContactFormState extends State<_ContactForm> {
       );
       final jpg = img.encodeJpg(square, quality: 90);
       final dir = await getApplicationDocumentsDirectory();
-      final dest = p.join(dir.path, 'photo_${DateTime.now().microsecondsSinceEpoch}.jpg');
+      final dest = p.join(
+        dir.path,
+        'photo_${DateTime.now().microsecondsSinceEpoch}.jpg',
+      );
       await File(dest).writeAsBytes(jpg, flush: true);
       if (mounted) setState(() => _photo = dest);
     } catch (_) {}
@@ -121,17 +157,34 @@ class _ContactFormState extends State<_ContactForm> {
   Future<void> _save() async {
     final name = _name.text.trim();
     final phone = _phone.text.trim();
+    final nid = _nid.text.trim();
     if (name.isEmpty || phone.isEmpty || _busy) return;
+    if (nid.isNotEmpty && nid.length != 14) {
+      setState(() => _triedSave = true);
+      return;
+    }
+    final extras = [
+      for (final c in _extra)
+        if (c.text.trim().isNotEmpty) c.text.trim(),
+    ];
     _busy = true;
     final old = widget.existing;
     var saved = old == null
         ? Contact(
             name: name,
             phone: phone,
+            extraPhones: extras,
+            nationalId: nid,
             photoPath: _photo,
             createdAt: DateTime.now().millisecondsSinceEpoch,
           )
-        : old.copyWith(name: name, phone: phone, photoPath: _photo);
+        : old.copyWith(
+            name: name,
+            phone: phone,
+            extraPhones: extras,
+            nationalId: nid,
+            photoPath: _photo,
+          );
     try {
       if (old == null) {
         final id = await ContactDb.instance.insert(saved);
@@ -139,6 +192,8 @@ class _ContactFormState extends State<_ContactForm> {
           id: id,
           name: saved.name,
           phone: saved.phone,
+          extraPhones: saved.extraPhones,
+          nationalId: saved.nationalId,
           photoPath: saved.photoPath,
           favorite: saved.favorite,
           createdAt: saved.createdAt,
@@ -166,31 +221,76 @@ class _ContactFormState extends State<_ContactForm> {
     Navigator.pop(context, EditOutcome.deleted(old));
   }
 
-  Widget _field(TextEditingController c, String hint,
-          {TextInputType? type, bool ltr = false}) =>
-      Container(
-        height: 58,
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 22),
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(.6),
-          borderRadius: BorderRadius.circular(29),
-        ),
-        alignment: Alignment.center,
-        child: TextField(
-          controller: c,
-          keyboardType: type,
-          textDirection: ltr ? TextDirection.ltr : null,
-          textAlign: TextAlign.start,
-          style: const TextStyle(fontSize: 16, color: ink),
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: const TextStyle(fontSize: 16, color: Color(0xFF667085)),
-            border: InputBorder.none,
-            isCollapsed: true,
+  Widget _field(
+    TextEditingController c,
+    String hint, {
+    TextInputType? type,
+    bool ltr = false,
+    List<TextInputFormatter>? formatters,
+    VoidCallback? onRemove,
+    bool error = false,
+    Key? fieldKey,
+  }) => Container(
+    height: 58,
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: EdgeInsetsDirectional.only(
+      start: 22,
+      end: onRemove == null ? 22 : 8,
+    ),
+    decoration: BoxDecoration(
+      color: Colors.white.withOpacity(.6),
+      borderRadius: BorderRadius.circular(29),
+      border: error
+          ? Border.all(color: const Color(0xFFE2453C), width: 1.5)
+          : null,
+    ),
+    alignment: Alignment.center,
+    child: Row(
+      children: [
+        Expanded(
+          child: TextField(
+            key: fieldKey,
+            controller: c,
+            keyboardType: type,
+            inputFormatters: formatters,
+            textDirection: ltr ? TextDirection.ltr : null,
+            textAlign: ltr ? TextAlign.right : TextAlign.start,
+            style: const TextStyle(fontSize: 16, color: ink),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: const TextStyle(
+                fontSize: 16,
+                color: Color(0xFF667085),
+              ),
+              border: InputBorder.none,
+              isCollapsed: true,
+            ),
           ),
         ),
-      );
+        if (onRemove != null)
+          GestureDetector(
+            onTap: onRemove,
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(
+                color: Color(0x1FE2453C),
+                shape: BoxShape.circle,
+              ),
+              child: const Text(
+                '×',
+                style: TextStyle(
+                  fontSize: 24,
+                  color: Color(0xFFE2453C),
+                  height: 1,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -212,106 +312,208 @@ class _ContactFormState extends State<_ContactForm> {
                 frost: true,
                 blur: 22,
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Stack(alignment: Alignment.center, children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: GestureDetector(
-                        onTap: () => Navigator.pop(context),
-                        child: Container(
-                          width: 40,
-                          height: 40,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(.6),
-                              shape: BoxShape.circle),
-                          child: svg(closeSvg, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: GestureDetector(
+                            onTap: () => Navigator.pop(context),
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(.6),
+                                shape: BoxShape.circle,
+                              ),
+                              child: svg(closeSvg, 18),
+                            ),
+                          ),
                         ),
-                      ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            _isEdit ? 'تعديل جهة الاتصال' : 'إضافة جهة اتصال',
+                            style: const TextStyle(fontSize: 22, color: ink),
+                          ),
+                        ),
+                      ],
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Text(
-                          _isEdit ? 'تعديل جهة الاتصال' : 'إضافة جهة اتصال',
-                          style: const TextStyle(fontSize: 22, color: ink)),
-                    ),
-                  ]),
-                  const SizedBox(height: 8),
-                  GestureDetector(
-                    onTap: _pickPhoto,
-                    child: Container(
-                      width: 96,
-                      height: 96,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD6E2FB),
-                        shape: BoxShape.circle,
-                        image: _photo != null
-                            ? DecorationImage(
-                                image: ResizeImage(FileImage(File(_photo!)),
-                                    width: 260, height: 260),
-                                fit: BoxFit.cover)
-                            : null,
-                      ),
-                      child: _photo == null ? svg(cameraSvg, 30) : null,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  GestureDetector(
-                    onTap: _pickPhoto,
-                    child: const Text('إضافة صورة',
-                        style: TextStyle(fontSize: 15, color: Color(0xFF2457D6))),
-                  ),
-                  const SizedBox(height: 14),
-                  _field(_name, 'الاسم'),
-                  _field(_phone, 'رقم الهاتف', type: TextInputType.phone),
-                  const SizedBox(height: 2),
-                  GestureDetector(
-                    onTap: _save,
-                    child: Container(
-                      height: 56,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: blue,
-                        borderRadius: BorderRadius.circular(28),
-                        boxShadow: const [
-                          BoxShadow(
-                              color: Color(0x4D3A70E8),
-                              blurRadius: 14,
-                              offset: Offset(0, 5)),
-                        ],
-                      ),
-                      child: const Text('حفظ على الجهاز',
-                          style: TextStyle(fontSize: 17, color: Colors.white)),
-                    ),
-                  ),
-                  if (_isEdit) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     GestureDetector(
-                      key: const Key('editDelete'),
-                      onTap: _delete,
+                      onTap: _pickPhoto,
                       child: Container(
-                        height: 50,
+                        width: 96,
+                        height: 96,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: const Color(0x1FE2453C),
-                          borderRadius: BorderRadius.circular(25),
+                          color: const Color(0xFFD6E2FB),
+                          shape: BoxShape.circle,
+                          image: _photo != null
+                              ? DecorationImage(
+                                  image: ResizeImage(
+                                    FileImage(File(_photo!)),
+                                    width: 260,
+                                    height: 260,
+                                  ),
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            svg(trashSvg, 17),
-                            const SizedBox(width: 7),
-                            const Text('حذف جهة الاتصال',
-                                style: TextStyle(
-                                    fontSize: 15.5,
-                                    color: Color(0xFFE2453C))),
-                          ],
+                        child: _photo == null ? svg(cameraSvg, 30) : null,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      onTap: _pickPhoto,
+                      child: const Text(
+                        'إضافة صورة',
+                        style: TextStyle(
+                          fontSize: 15,
+                          color: Color(0xFF2457D6),
                         ),
                       ),
                     ),
+                    const SizedBox(height: 14),
+                    _field(_name, 'الاسم'),
+                    _field(
+                      _phone,
+                      'رقم الهاتف',
+                      type: TextInputType.phone,
+                      ltr: true,
+                    ),
+                    for (var i = 0; i < _extra.length; i++)
+                      _field(
+                        _extra[i],
+                        'رقم هاتف ${i + 2}',
+                        type: TextInputType.phone,
+                        ltr: true,
+                        fieldKey: Key('extraPhone$i'),
+                        onRemove: () => setState(() {
+                          _extra.removeAt(i).dispose();
+                        }),
+                      ),
+                    if (_extra.length < _maxExtra)
+                      GestureDetector(
+                        key: const Key('addPhone'),
+                        onTap: () => setState(() {
+                          _extra.add(TextEditingController());
+                        }),
+                        child: Container(
+                          height: 44,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0x2E3A70E8),
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                '+',
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  color: blue,
+                                  height: 1,
+                                ),
+                              ),
+                              SizedBox(width: 6),
+                              Text(
+                                'إضافة رقم آخر',
+                                style: TextStyle(fontSize: 15, color: blue),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    _field(
+                      _nid,
+                      'الرقم القومي (اختياري)',
+                      type: TextInputType.number,
+                      ltr: true,
+                      fieldKey: const Key('nationalId'),
+                      error:
+                          _triedSave &&
+                          _nid.text.trim().isNotEmpty &&
+                          _nid.text.trim().length != 14,
+                      formatters: [
+                        const _AsciiDigits(),
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(14),
+                      ],
+                    ),
+                    if (_triedSave &&
+                        _nid.text.trim().isNotEmpty &&
+                        _nid.text.trim().length != 14)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'الرقم القومي لازم يكون 14 رقم',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFFE2453C),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 2),
+                    GestureDetector(
+                      onTap: _save,
+                      child: Container(
+                        height: 56,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: blue,
+                          borderRadius: BorderRadius.circular(28),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x4D3A70E8),
+                              blurRadius: 14,
+                              offset: Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: const Text(
+                          'حفظ على الجهاز',
+                          style: TextStyle(fontSize: 17, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                    if (_isEdit) ...[
+                      const SizedBox(height: 10),
+                      GestureDetector(
+                        key: const Key('editDelete'),
+                        onTap: _delete,
+                        child: Container(
+                          height: 50,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0x1FE2453C),
+                            borderRadius: BorderRadius.circular(25),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              svg(trashSvg, 17),
+                              const SizedBox(width: 7),
+                              const Text(
+                                'حذف جهة الاتصال',
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  color: Color(0xFFE2453C),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ]),
+                ),
               ),
             ),
           ),
