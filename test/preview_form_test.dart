@@ -100,6 +100,118 @@ void main() {
     await expectLater(find.byKey(key), matchesGoldenFile('/tmp/cf_err.png'));
   });
 
+  testWidgets('keyboard and chooser previews', (t) async {
+    final fl = FontLoader('Thmanyah')
+      ..addFont(
+        Future.value(
+          ByteData.view(
+            File('assets/fonts/ThmanyahSans.otf').readAsBytesSync().buffer,
+          ),
+        ),
+      );
+    await fl.load();
+    t.view.physicalSize = const Size(1080, 2340);
+    t.view.devicePixelRatio = 3.0;
+    final seed = [
+      const Contact(
+        id: 1,
+        name: 'الحاج رشاد مستودع الأنابيب',
+        phone: '+201281441554',
+        extraPhones: ['28857272768683'],
+        favorite: true,
+        createdAt: 1,
+      ),
+      const Contact(
+        id: 2,
+        name: 'أ. رباب',
+        phone: '011 26235029',
+        favorite: true,
+        createdAt: 2,
+      ),
+      const Contact(
+        id: 3,
+        name: 'إبراهيم رشدي',
+        phone: '+201113933039',
+        createdAt: 3,
+      ),
+      const Contact(
+        id: 4,
+        name: 'أحمد',
+        phone: '010 1111 2222',
+        extraPhones: [
+          '011 2222 3333',
+          '012 3333 4444',
+          '015 4444 5555',
+          '010 5555 6666',
+        ],
+        createdAt: 4,
+      ),
+    ];
+    final key = GlobalKey();
+    await t.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(fontFamily: 'Thmanyah'),
+          builder: (ctx, ch) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: MediaQuery(
+              data: MediaQuery.of(ctx)
+                  .copyWith(padding: const EdgeInsets.only(top: 26)),
+              child: ch!,
+            ),
+          ),
+          home: ContactsPage(seed: seed),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    // Chooser with 2 numbers.
+    await t.tap(find.byKey(const Key('call-1')));
+    await t.pumpAndSettle();
+    await expectLater(
+      find.byKey(key),
+      matchesGoldenFile('/tmp/cf_chooser2.png'),
+    );
+    await t.tap(find.byKey(const Key('chooserCancel')));
+    await t.pumpAndSettle();
+    // Chooser with 5 numbers (long list).
+    await t.tap(find.byKey(const Key('call-4')));
+    await t.pumpAndSettle();
+    await expectLater(
+      find.byKey(key),
+      matchesGoldenFile('/tmp/cf_chooser5.png'),
+    );
+    await t.tap(find.byKey(const Key('chooserCancel')));
+    await t.pumpAndSettle();
+
+    // Add sheet with the keyboard open.
+    t.view.viewInsets = const FakeViewPadding(bottom: 900);
+    final ctx = t.element(find.byType(Scaffold).first);
+    showAddContactDialog(ctx);
+    await t.pumpAndSettle();
+    await expectLater(find.byKey(key), matchesGoldenFile('/tmp/cf_kb_add.png'));
+    await t.tap(find.byKey(const Key('addPhone')));
+    await t.pumpAndSettle();
+    await t.drag(find.byKey(const Key('formScroll')), const Offset(0, -400));
+    await t.pumpAndSettle();
+    await expectLater(
+      find.byKey(key),
+      matchesGoldenFile('/tmp/cf_kb_scrolled.png'),
+    );
+    await t.tapAt(const Offset(20, 20));
+    await t.pumpAndSettle();
+    // Edit sheet with the keyboard open.
+    await t.longPress(find.text('أحمد').first);
+    await t.pumpAndSettle();
+    await expectLater(
+      find.byKey(key),
+      matchesGoldenFile('/tmp/cf_kb_edit.png'),
+    );
+    t.view.resetViewInsets();
+  });
+
   test('model round trip keeps old single-number rows', () {
     final old = Contact.fromMap({
       'id': 1,

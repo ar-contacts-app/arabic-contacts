@@ -226,48 +226,92 @@ class _ContactsPageState extends State<ContactsPage> {
     if (c.phones.length == 1) return c.phone;
     return showDialog<String>(
       context: context,
-      barrierColor: const Color(0x47283C5A),
+      barrierColor: const Color(0x66283C5A),
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: Dialog(
           backgroundColor: Colors.transparent,
           elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 40),
-          child: Glass(
-            radius: 32,
-            opacity: .55,
-            padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  c.name,
-                  style: const TextStyle(fontSize: 17, color: ink),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 12),
-                for (final n in c.phones)
-                  GestureDetector(
-                    onTap: () => Navigator.pop(ctx, n),
-                    child: Container(
-                      height: 48,
-                      margin: const EdgeInsets.only(bottom: 8),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(.65),
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: Directionality(
-                        textDirection: TextDirection.ltr,
-                        child: Text(
-                          n,
-                          style: const TextStyle(fontSize: 16, color: ink),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 28,
+            vertical: 24,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * .7,
+            ),
+            child: Glass(
+              radius: 32,
+              opacity: .7,
+              frost: true,
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    c.name,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 19, color: ink),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'اختار الرقم',
+                    style: TextStyle(fontSize: 14, color: muted),
+                  ),
+                  const SizedBox(height: 16),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: c.phones.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (_, i) => GestureDetector(
+                        onTap: () => Navigator.pop(ctx, c.phones[i]),
+                        child: Container(
+                          height: 56,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(28),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x143C5A8C),
+                                blurRadius: 6,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              c.phones[i],
+                              style: const TextStyle(fontSize: 17, color: ink),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-              ],
+                  const SizedBox(height: 16),
+                  GestureDetector(
+                    key: const Key('chooserCancel'),
+                    onTap: () => Navigator.pop(ctx),
+                    child: Container(
+                      height: 48,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0x1F3A70E8),
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: const Text(
+                        'إلغاء',
+                        style: TextStyle(fontSize: 16, color: blue),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -694,8 +738,10 @@ class _ContactsPageState extends State<ContactsPage> {
     ),
   );
 
-  Widget _circle(Color bg, Widget icon, VoidCallback onTap, double size) =>
+  Widget _circle(Color bg, Widget icon, VoidCallback onTap, double size,
+          {Key? key}) =>
       GestureDetector(
+        key: key,
         onTap: onTap,
         child: Container(
           width: size,
@@ -781,6 +827,7 @@ class _ContactsPageState extends State<ContactsPage> {
                 svg(phoneSvg, 16),
                 () => _call(c),
                 34,
+                key: Key('call-${c.id}'),
               ),
               const SizedBox(width: 7),
               _circle(
